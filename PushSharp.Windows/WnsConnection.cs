@@ -162,7 +162,7 @@ namespace PushSharp.Windows
                 //401
                 if (status.HttpStatus == HttpStatusCode.Unauthorized)
                 {
-                    AccessTokenManager.InvalidateAccessToken(accessToken);
+                    await AccessTokenManager.InvalidateAccessToken(accessToken).ConfigureAwait(false);
                     throw new RetryAfterException(notification, "Access token expired", DateTime.UtcNow.AddSeconds(5));
                 }
 

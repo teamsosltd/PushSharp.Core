@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
 using PushSharp.Common;
 using Microsoft.Extensions.Logging;
+using System.Threading;
 
 namespace PushSharp.Windows
 {
@@ -12,13 +13,11 @@ namespace PushSharp.Windows
     {
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly ILogger _logger;
-        Task renewAccessTokenTask = null;
-        string accessToken = null;
-        //HttpClient http;
+        private string _accessToken = null;
+        private readonly SemaphoreSlim _accessTokenSemaphore = new SemaphoreSlim(1, 1);
 
         public WnsAccessTokenManager (WnsConfiguration configuration, IHttpClientFactory httpClientFactory, ILogger logger)
         {
-            //http = new HttpClient ();
             Configuration = configuration;
             _httpClientFactory = httpClientFactory;
             _logger = logger;
@@ -28,24 +27,41 @@ namespace PushSharp.Windows
 
         public async Task<string> GetAccessToken ()
         {
-            if (accessToken == null) {
-                if (renewAccessTokenTask == null) {
-                    _logger.LogInformation("Renewing Access Token");
-                    renewAccessTokenTask = RenewAccessToken ();
-                    await renewAccessTokenTask;
-                } else {
-                    _logger.LogInformation("Waiting for access token");
-                    await renewAccessTokenTask;
+            var accessToken = _accessToken;
+            if (_accessToken == null) {
+
+                await _accessTokenSemaphore.WaitAsync().ConfigureAwait(false);
+
+                try
+                {
+                    if (_accessToken == null)
+                    {
+                        _logger.LogInformation("Renewing Access Token");
+                        await RenewAccessToken().ConfigureAwait(false);
+                    }
+                    accessToken = _accessToken;
+                }
+                finally
+                {
+                    _accessTokenSemaphore.Release();
                 }
             }
 
             return accessToken;
         }
 
-        public void InvalidateAccessToken (string currentAccessToken)
+        public async Task InvalidateAccessToken(string currentAccessToken)
         {
-            if (accessToken == currentAccessToken)
-                accessToken = null;
+            await _accessTokenSemaphore.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_accessToken == currentAccessToken)
+                    _accessToken = null;
+            }
+            finally
+            {
+                _accessTokenSemaphore.Release();
+            }
         }
 
         async Task RenewAccessToken ()
@@ -79,9 +95,9 @@ namespace PushSharp.Windows
             }
 
             if (!string.IsNullOrEmpty (token) && !string.IsNullOrEmpty (tokenType)) {
-                accessToken = token;
+                _accessToken = token;
             } else {
-                accessToken = null;
+                _accessToken = null;
                 throw new UnauthorizedAccessException ("Could not retrieve access token for the supplied Package Security Identifier (SID) and client secret");
             }
         }
